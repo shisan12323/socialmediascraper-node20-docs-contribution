@@ -14,9 +14,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 7
     env:
-      NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/npm-user-empty
-      NPM_CONFIG_GLOBALCONFIG: ${{ runner.temp }}/npm-global-empty
-      NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
       NPM_CONFIG_REGISTRY: https://registry.npmjs.org
       SOCIALMEDIASCRAPER_API_KEY: ''
       SOCIALMEDIASCRAPER_ENABLE_PAID_REQUESTS: 'false'
@@ -36,6 +33,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/npm-user-empty"
+          export NPM_CONFIG_GLOBALCONFIG="$RUNNER_TEMP/npm-global-empty"
+          export NPM_CONFIG_CACHE="$RUNNER_TEMP/npm-cache"
           touch "$NPM_CONFIG_USERCONFIG" "$NPM_CONFIG_GLOBALCONFIG"
           test ! -e "$RUNNER_TEMP/mcp-install"
           mkdir "$RUNNER_TEMP/mcp-install" "$RUNNER_TEMP/proof" "$RUNNER_TEMP/expected"

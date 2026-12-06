@@ -1,0 +1,76 @@
+name: Node20 offline installation verification
+run-name: Node20 installation proof ${{ inputs.source_ref }}
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Exact source commit on this contribution fork
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    env:
+      NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/npm-user-empty
+      NPM_CONFIG_GLOBALCONFIG: ${{ runner.temp }}/npm-global-empty
+      NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
+      NPM_CONFIG_REGISTRY: https://registry.npmjs.org
+      SOCIALMEDIASCRAPER_API_KEY: ''
+      SOCIALMEDIASCRAPER_ENABLE_PAID_REQUESTS: 'false'
+      SOCIALMEDIASCRAPER_PROCESS_BUDGET_USD: '0'
+    steps:
+      - name: Require an immutable source revision
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: '[[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.source_ref }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '20.19.6'
+      - name: Verify public archive and install an empty prefix
+        shell: bash
+        run: |
+          set -euo pipefail
+          touch "$NPM_CONFIG_USERCONFIG" "$NPM_CONFIG_GLOBALCONFIG"
+          test ! -e "$RUNNER_TEMP/mcp-install"
+          mkdir "$RUNNER_TEMP/mcp-install" "$RUNNER_TEMP/proof" "$RUNNER_TEMP/expected"
+          curl --fail --location --retry 0 --output "$RUNNER_TEMP/socialmediascraper-mcp-0.1.1.tgz" \
+            https://github.com/aistudio12/socialmediascraper-mcp-node/releases/download/v0.1.1/socialmediascraper-mcp-0.1.1.tgz
+          echo "98d24faf67114de1596645e40f5808fe514c0acec27a0b8c410aa735439fcc0e  $RUNNER_TEMP/socialmediascraper-mcp-0.1.1.tgz" | sha256sum --check
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/mcp-install" \
+            "$RUNNER_TEMP/socialmediascraper-mcp-0.1.1.tgz" @modelcontextprotocol/client@2.4.0
+          tar -xzf "$RUNNER_TEMP/socialmediascraper-mcp-0.1.1.tgz" -C "$RUNNER_TEMP/expected"
+          python3 - <<'PY'
+          import pathlib, os, hashlib, json
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          archive=root/'socialmediascraper-mcp-0.1.1.tgz'
+          expected=root/'expected/package'
+          actual=root/'mcp-install/node_modules/socialmediascraper-mcp'
+          files={str(p.relative_to(expected)):hashlib.sha256(p.read_bytes()).hexdigest() for p in expected.rglob('*') if p.is_file()}
+          assert len(files)==13
+          assert all(hashlib.sha256((actual/n).read_bytes()).hexdigest()==s for n,s in files.items())
+          proof={'archiveSha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'archiveBytes':archive.stat().st_size,'freshPrefixBeforeInstall':True,'adapterFilesExact':13,'nodeVersion':'20.19.6','separateClientSdk':'2.4.0','installScriptsDisabled':True,'providerRequests':0,'scope':'Setup network downloads dependencies, not provider data. Runtime proof is separate.'}
+          (root/'proof/install-proof.json').write_text(json.dumps(proof,indent=2))
+          PY
+      - name: Real SDK stdio discovery, planning and default-disabled execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXAMPLE="$GITHUB_WORKSPACE/examples/node20-runtime-verification"
+          INTERFACE_NETWORK_GUARD_LOG="$RUNNER_TEMP/proof/parent-network-guard.json" \
+            node --import "$EXAMPLE/deny-ip-network.mjs" "$EXAMPLE/verify.mjs" \
+            "$RUNNER_TEMP/mcp-install" "$RUNNER_TEMP/proof/runtime"
+          node -e 'const fs=require("node:fs");const path=require("node:path");const r=process.env.RUNNER_TEMP;for(const n of ["proof/parent-network-guard.json","proof/runtime/interface-network-guard.json"]){const x=JSON.parse(fs.readFileSync(path.join(r,n)));if(x.blockedAttempts!==0)throw Error("Unexpected network attempt");}const p=JSON.parse(fs.readFileSync(path.join(r,"proof/runtime/actual-local-interface-proof.json")));if(p.platform!=="linux"||p.arch!=="x64"||p.node!=="v20.19.6"||p.sdk!=="2.4.0"||p.toolCallCount!==4||p.state!=="passed")throw Error("Runtime proof mismatch");console.log(JSON.stringify({state:p.state,node:p.node,sdk:p.sdk,platform:p.platform,arch:p.arch,calls:p.toolCallCount,providerCalls:p.providerCalls,paidCalls:p.paidCalls}));'
+      - name: Keep small verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: node20-offline-install-proof
+          path: ${{ runner.temp }}/proof
+          if-no-files-found: error
+          retention-days: 3
